@@ -1,6 +1,11 @@
-﻿//After you fill the values below, rename this file to appsettings.json to bootup Renatus Server.
-//请在你填写完以下配置后，将此文件重命名为 appsettings.json 以启动 Renatus。
+// 填写后复制为同目录下的 appsettings.json，程序不会直接读取本模板。
+// 使用 ASP.NET Core 支持的带注释 JSON，不要使用单引号或无引号键名。
+// 文件配置可用环境变量覆盖，例如 Auth__JwtSigningKey、Smtp__Password。
+// 注意：Site / 公告 / Yggdrasil / Union / YggdrasilConnect 只在对应数据库记录缺失时初始化；
+// 已初始化的配置请通过管理端修改，环境变量也不会覆盖已有数据库记录。
+// 连接字符串、Auth、Smtp 等文件配置修改后重启；Connect 管理端保存后也要重启。
 {
+  // 应用日志级别：Information 日常使用；Debug 排障时使用；Warning 只保留警告及错误。
   "Logging": {
     "LogLevel": {
       "Default": "Information",
@@ -9,6 +14,7 @@
       "Microsoft.EntityFrameworkCore.Database.Command": "Warning"
     }
   },
+  // 当前 Program.cs 尚未接入 Serilog，此节暂不生效，也不会自动输出日志文件。
   "Serilog": {
     "MinimumLevel": {
       "Default": "Information",
@@ -18,123 +24,212 @@
       }
     }
   },
-  //PostgreSQL & Redis connection strings, please fill in your database connection information below.
-  //Redis uses logical database 1 (defaultDatabase=1) for Renatus cache data.
-  //If you need more about connection string, please refer to https://www.npgsql.org/doc/connection-string-parameters.html.
-  //PostgreSQL 和 Redis 的连接字符串，请在下方填写你的数据库连接信息。
-  //如果你需要更多关于连接字符串的内容，请参考 https://www.npgsql.org/doc/connection-string-parameters.html。
+  // PostgreSQL 和 Redis 都需要。启动会自动执行 EF 迁移，数据库账号需有相应权限。
+  // 本地示例（密码要替换）：
+  // Default: Host=127.0.0.1;Port=5432;Database=renatus;Username=renatus;Password=replace-me
+  // Redis: 127.0.0.1:6379,password=replace-me,defaultDatabase=1
+  // Redis 无密码时删除整个 password=... 部分；defaultDatabase=1 表示逻辑库 1。
+  // 仓库 Compose 通过环境变量提供连接，容器内主机名是 postgres / redis，不是 localhost。
   "ConnectionStrings": {
     "Default": "Host=<IP>;Port=<port>;Database=<DATABASE_NAME>;Username=<USERNAME>;Password=<PASSWORD>",
     "Redis": "<IP>:6379,password=<PASSWORD,OPTIONAL>,defaultDatabase=1"
   },
-  //此内容仅在初次启动时可用
+  // 对应数据库记录缺失时初始化，之后以数据库配置为准。
   "Yggdrasil": {
+    // 自动从 Site.PublicBaseUrl 推导，手填无效；填站点地址请去 Site 节。
     "PublicBaseUrl": "",
+    // 传统 Yggdrasil 访问令牌有效期，小时，范围 1～720；与网页 Bearer JWT 无关。
     "AccessTokenExpireHours": 24,
+    // 令牌可刷新的总窗口，小时，不小于访问有效期且不大于 2160。
+    // 不是单独签发的 refresh token 有效期；旧 access token 在此窗口内可用于刷新。
     "RefreshTokenExpireHours": 168,
+    // join / hasJoined 之间的进服记录保留时间，秒，范围 1～300。
     "JoinSessionTtlSeconds": 30,
+    // 一次批量查询最多允许的角色名数量，范围 1～1000。
     "MaxProfileLookupCount": 100,
+    // 每账号最多活跃传统 Yggdrasil 会话数，范围 1～100。
     "MaxActiveSessions": 10,
+    // 同账号认证操作的最小间隔，毫秒，范围 1～60000。
     "AuthenticationRateLimitMilliseconds": 1000,
+    // 传统 authserver 的开关，不控制网页登录或 Connect 的独立开关。
     "AuthServerEnabled": true,
+    // 新角色的 Minecraft UUID 算法：v3 为基于角色名的离线 UUID，v4 为随机 UUID。
+    // 修改不会重新生成已有角色 UUID。
     "UuidAlgorithm": "v3",
+    // 以下三项作为认证服务器元数据返回给客户端。
     "ServerName": "HLJU Minecraft Auth Server",
     "ImplementationName": "Renatus",
     "ImplementationVersion": "0.1.0",
+    // 自动推导为站点首页、站点 /login，手填无效。
     "HomepageUrl": "",
     "RegisterUrl": "",
+    // 以下开关发布为 feature.* 元数据；保持默认即可，不代表开启完整的 Mojang 服务。
+    // 声明支持非邮箱形式登录。
     "NonEmailLogin": true,
+    // 声明旧式皮肤 API 支持。
     "LegacySkinApi": false,
+    // 声明不使用 Mojang 命名空间。
     "NoMojangNamespace": false,
+    // 声明 Mojang 反功能标记支持。
     "EnableMojangAntiFeatures": false,
+    // 声明角色公钥支持。
     "EnableProfileKey": false,
+    // 声明用户名检查特性。
     "UsernameCheck": false,
+    // 本地令牌签名用 RSA 私钥；留空自动生成并持久化到数据库，重启后复用。
+    // 导入时填写完整 PEM 内容，不是路径；JSON 中换行用 \n。
+    // 格式："-----BEGIN PRIVATE KEY-----\n<真实私钥正文>\n-----END PRIVATE KEY-----"
+    // 生成命令见 README 的“JWT 和 PEM 私钥”。不要与材质签名或 Connect 私钥共用。
     "SigningPrivateKeyPem": "",
+    // 本地材质签名 RSA 私钥，独立生成并持久化；Union 可切换当前材质密钥但不覆盖本地令牌密钥。
     "TextureSigningPrivateKeyPem": "",
+    // 自动从 Site.PublicBaseUrl 推导；Union 开启时合并联盟站点域名，手填无效。
     "SkinDomains": [],
+    // 未设置皮肤时使用的材质记录 ID（GUID），不是图片 URL 或 Minecraft UUID；null 表示不指定。
     "DefaultSkinTextureId": null
   },
-  // Union/OIDC 配置首次初始化后保存在数据库中。私钥为空时自动生成并持久化。
-  // 新的部署秘密优先通过 Union__MemberKey 等环境变量或 user-secrets 提供。
-  // Union 下发的材质私钥独立保存在 union-state，不替换本地令牌签名密钥。
+  // Union 联合皮肤站，不接入时保持关闭；与下面的 Yggdrasil Connect 是两套配置。
+  // 仅初始化数据库记录时读取；成员密钥可用 Union__MemberKey 提供，后续请通过管理端修改。
+  // 联盟下发的材质私钥保存在 union-state，不替换本地令牌签名密钥。
   "Union": {
     "Enabled": false,
+    // 联盟中心 API 根地址，不是本站地址。
     "ApiRoot": "https://skin.mualliance.ltd/api/union",
+    // 由联盟中心提供的成员编号、认证密钥，例如 MemberCode 填 your-member-code。
     "MemberCode": "",
     "MemberKey": "",
+    // 请求中心的超时时间，秒，管理端允许 1～30。
+    "RequestTimeoutSeconds": 5,
+    // 联盟 OAuth 功能开关；不需要时保持 false。
     "OAuth2Enabled": false,
-    "OAuth2SigningPrivateKeyPem": ""
+    // 联盟 OAuth 签名 RSA 私钥，留空自动生成并持久化，不是网页 Auth.JwtSigningKey。
+    "OAuth2SigningPrivateKeyPem": "",
+    // 本站授权确认页路径，以单个 / 开头，不含查询串和 #，不要填外站 URL。
+    "OAuth2ConsentPath": "/union/oauth/consent",
+    // 授权交互记录的有效期，秒。
+    "OAuth2InteractionTtlSeconds": 600
   },
+  // 可选 OpenID Connect 身份服务；首次写入数据库后通过管理端修改，保存后需重启。
   "YggdrasilConnect": {
     "Enabled": false,
+    // 开启时必填。生产用 https://skin.example.com，不要加 /api/yggdrasil。
+    // 仅 Development 可用 http://127.0.0.1:5294；当前检查不接受 HTTP localhost 作为 issuer。
     "Issuer": "",
+    // 开启时必填，与接入客户端使用的 client_id 一致，例如 your-launcher-client-id。
     "SharedClientId": "",
+    // 按客户端实际回调地址填写，例如 ["https://launcher.example.com/callback"]。
+    // 支持 HTTPS 或本机回环 HTTP，禁止 #fragment，不支持通配符匹配。
     "SharedClientRedirectUris": [],
+    // 默认使用授权码 + PKCE、刷新令牌和设备码流程；无明确兼容需求不要启用隐式流。
     "AllowImplicitFlow": false,
+    // 以下两把独立 RSA 私钥留空会自动生成并持久化；导入方式同上方 PEM 示例。
     "SigningPrivateKeyPem": "",
     "EncryptionPrivateKeyPem": "",
+    // 访问令牌有效期，秒，范围 60～86400。
     "AccessTokenTtlSeconds": 3600,
+    // 刷新令牌有效期，秒，范围 300～7776000。
     "RefreshTokenTtlSeconds": 604800,
+    // 授权码有效期，秒，范围 60～900。
     "AuthorizationCodeTtlSeconds": 600,
+    // 设备码有效期，秒，范围 60～1800。
     "DeviceCodeTtlSeconds": 600
   },
+  // 网页 REST API 的 Bearer JWT 和一次性密码会话配置；修改后重启应用。
   "Auth": {
+    // JWT 签发者和受众；签发与校验必须一致，一般保留默认。
     "JwtIssuer": "Renatus",
     "JwtAudience": "Renatus.Frontend",
+    // 必填 HMAC 密钥，至少 32 字节的随机值；上线前替换，不能用下面的开发密钥。
+    // 可运行 openssl rand -base64 48 生成，通过 Auth__JwtSigningKey 环境变量注入。
     "JwtSigningKey": "development-only-change-this-renatus-auth-signing-key-64-chars",
+    // 网页登录令牌有效期，天。
     "JwtExpireDays": 3,
+    // 登录/注册用一次性 RSA 密码会话的 Redis TTL，秒；不是登录状态有效期。
     "SessionKeyTtlSeconds": 120,
+    // 加密密码中 Unix 时间戳允许的时钟偏差，秒；客户端和服务端要保持时间同步。
     "TimestampSkewSeconds": 120,
-    // 限制注册及验证新邮箱，不影响已有用户登录。关闭时设 Enabled 为 false。
+    // 邮箱验证码配置，所有值必须为正数。当前注册必须验证，没有 Enabled 关闭开关。
     "RegistrationVerification": {
+      // 验证码有效期，分钟。
       "CodeTtlMinutes": 5,
+      // 同邮箱成功发信后的重发间隔，秒。
       "EmailCooldownSeconds": 60,
+      // 同 IP 发送尝试的计数窗口，秒。
       "IpWindowSeconds": 3600,
+      // 窗口内同 IP 最大发送尝试数，SMTP 发送失败也计数。
       "IpMaxRequests": 10,
+      // 单个验证码最多错误校验次数，成功校验后立即消费。
       "MaxVerificationAttempts": 5
     },
+    // 限制注册及验证新邮箱，不影响已有用户登录；不是验证码开关。
     "RegistrationEmailDomains": {
+      // 模板默认只允许下方学校邮箱。向所有邮箱开放请改为 false，并同步修改登录公告。
       "Enabled": true,
       // Whitelist 只允许列表中的域名；Blacklist 禁止列表中的域名。
       "Mode": "Whitelist",
-      // 精确匹配，忽略大小写；域名可带或不带 @ 前缀。
+      // 精确匹配，忽略大小写，可带 @，不自动包含子域名。
+      // Whitelist + [] 禁止所有注册；Blacklist + [] 不限制。
+      // 示例：["example.com", "students.example.com"]。
       "Domains": ["s.hlju.edu.cn", "stu.hlju.edu.cn", "hlju.edu.cn"]
     }
   },
+  // 仅初始化时读取，之后通过管理端修改并保存到数据库。
   "Site": {
+    // 用户访问的站点根地址；生产示例 https://skin.example.com，不要加 /api/yggdrasil。
+    // 同时决定 Yggdrasil 材质链接、主页、注册链接和本地材质域名；不会自动配置 HTTPS。
     "PublicBaseUrl": "http://localhost:5294/",
+    // 首页主图，可填本站根相对路径（/images/renatus-hero.png）或 HTTP(S) URL；留空使用前端默认背景。
     "HeroImage": "https://localhost:5294/images/renatus-hero.png",
+    // 首页站点名称和介绍，按自己的站点修改。
     "Title": "HLJUMC",
     "Description": "黑龙江大学非官方MC服务器认证系统",
+    // 首页自定义按钮；管理端最多保存 3 个，不需要可设为 []。
     "Buttons": [
       {
         "Label": "Github仓库",
+        // 本站路径或 HTTP(S) URL，例如 /library 或 https://example.com。
         "Url": "https://github.com/stevesensei/Renatus",
+        // 管理 API 接受 filled / outlined / text / secondary / tertiary 或空值。
+        // 当前前端站内按钮仅区分 filled 与其他值（轮廓按钮），外链使用固定样式。
         "Style": "secondary",
+        // 外链目标：_blank 新窗口，_self 当前窗口；站内路由直接在本站跳转。
         "Target": "_blank"
       }
-    ]
+    ],
+    // 页脚版权信息与 ICP 备案号；空字符串时隐藏。
+    "Copyright": "",
+    "IcpRegistrationNumber": ""
   },
+  // 登录页公告：Title 是标题，Body 支持 Markdown，Image 可空或填本站路径 / HTTP(S) URL。
+  // 对应记录初始化后通过管理端改；关闭学校邮箱限制后，记得一起改这里的文字。
   "LoginAnnouncement": {
     "Title": "告示",
     "Body": "本网站开启邮箱域限制，请使用后缀为@s.hlju.edu.cn、@stu.hlju.edu.cn或@hlju.edu.cn的邮箱注册。",
     "Image": ""
   },
+  // 网站公告，字段格式同上，支持正文示例："欢迎来到 **我的皮肤站**。\n请先创建角色。"
   "SiteAnnouncement": {
     "Title": "网站公告",
     "Body": "欢迎来到 **HLJUMC**。",
     "Image": ""
   },
-  // 腾讯云 SMTP 用户名为控制台创建的发信地址，密码为控制台设置的 SMTP 密码。
-  // 465 使用 SslOnConnect；587 使用 StartTls。密码也可通过 Smtp__Password 环境变量配置。
+  // 注册验证码通过 SMTP 发送，未配置完整时无法完成正常注册。修改后重启应用。
+  // 腾讯云示例：Username / FromEmail 均为 noreply@example.com，Password 为该地址的 SMTP 密码。
+  // 发信地址需先在服务商控制台配置，密码不是云账号登录密码；可用 Smtp__Password 环境变量。
   "Smtp": {
     "Host": "smtp.qcloudmail.com",
+    // 当前代码固定使用 MailKit Auto：465 为连接即 TLS，其他端口按服务端能力尝试 STARTTLS。
+    // Smtp.Security 当前没有对应配置属性，填写也不会生效。
     "Port": 465,
-    "Security": "SslOnConnect",
+    // SMTP 登录账号，腾讯云填写控制台创建的完整发信地址。
     "Username": "",
     "Password": "",
+    // 邮件 From 地址，必须是服务商允许使用的发信地址。
     "FromEmail": "",
+    // 收件人看到的发件人名称。
     "FromName": "Renatus"
   },
+  // ASP.NET Core 允许的 Host 主机名，* 表示不限制；多项用分号分隔。
+  // 生产示例：skin.example.com;www.skin.example.com，不含协议和端口；这不是 CORS 配置。
   "AllowedHosts": "*"
 }

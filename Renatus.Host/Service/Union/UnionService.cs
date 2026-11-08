@@ -1,4 +1,6 @@
 using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Renatus.Host.Data;
 using Renatus.Host.Data.Config;
@@ -154,18 +156,20 @@ public sealed partial class UnionService(
         var response = await centerClient.GetServerListAsync(options, cancellationToken);
         if (response.Version < 0 || response.Servers is null || response.Servers.Count > 10_000)
         {
+            logger.LogError(JsonSerializer.Serialize(response, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
             throw new UnionException(StatusCodes.Status502BadGateway, "Union center returned an invalid server list.");
         }
-        var codes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // The center may list multiple skin sites under the same member code.
         foreach (var server in response.Servers)
         {
             if (server is null || string.IsNullOrWhiteSpace(server.Code) || server.Code.Length > 128
-                || !codes.Add(server.Code) || server.BsRoot?.Length > 2048
+                || server.BsRoot?.Length > 2048
                 || !Uri.TryCreate(server.BsRoot, UriKind.Absolute, out var root)
                 || !string.IsNullOrEmpty(root.UserInfo) || !string.IsNullOrEmpty(root.Query)
                 || !string.IsNullOrEmpty(root.Fragment)
                 || (root.Scheme != Uri.UriSchemeHttps && root.Scheme != Uri.UriSchemeHttp))
             {
+                logger.LogError(JsonSerializer.Serialize(response, new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull }));
                 throw new UnionException(StatusCodes.Status502BadGateway, "Union center returned an invalid server list.");
             }
         }

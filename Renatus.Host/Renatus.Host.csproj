@@ -49,5 +49,14 @@
       <ProjectReference Include="..\Renatus.Data\Renatus.Data.csproj" />
     </ItemGroup>
 
+    <ItemGroup>
+      <Compile Update="Service\Union\UnionService.Profiles.cs">
+        <DependentUpon>UnionService.cs</DependentUpon>
+      </Compile>
+      <Compile Update="Service\Union\UnionService.Remap.cs">
+        <DependentUpon>UnionService.cs</DependentUpon>
+      </Compile>
+    </ItemGroup>
+
     <Import Project="Frontend.targets" />
 </Project>
