@@ -21,6 +21,12 @@ internal static class RegistrationVerificationScripts
         return 1
         """;
 
+    public const string CompleteNoopSend = """
+        if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
+        redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
+        return 1
+        """;
+
     public const string ReleaseSend = """
         if redis.call('GET', KEYS[1]) == ARGV[1] then
             return redis.call('DEL', KEYS[1])

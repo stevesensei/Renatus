@@ -4,7 +4,9 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using OpenIddict.Abstractions;
+using OpenIddict.EntityFrameworkCore.Models;
 using Renatus.Host.Data;
+using Renatus.Host.Entity;
 
 namespace Renatus.Host.Service.Connect;
 
@@ -131,12 +133,7 @@ public sealed class ConnectProtocolService(
     /// <summary>Returns only granted profile/email fields after rechecking the active verified account and selected-profile ownership.</summary>
     public async Task<object> GetUserInfoAsync(ClaimsPrincipal principal, CancellationToken cancellationToken)
     {
-        if (!Guid.TryParse(principal.GetClaim(OpenIddictConstants.Claims.Subject), out var userId))
-            throw new ConnectException("The token subject is invalid.");
-        var user = await dbContext.Users.AsNoTracking().Include(entity => entity.Players)
-            .SingleOrDefaultAsync(entity => entity.Id == userId && !entity.IsDisabled
-                && entity.EmailVerifiedAt != null, cancellationToken)
-            ?? throw new ConnectException("The account is unavailable.");
+        var (user, selectedPlayer) = await ResolveUserInfoIdentityAsync(principal, cancellationToken);
         var scopes = principal.GetScopes();
         var response = new Dictionary<string, object> { ["sub"] = user.Id.ToString("D") };
         if (scopes.Contains(OpenIddictConstants.Scopes.Profile))
@@ -151,15 +148,58 @@ public sealed class ConnectProtocolService(
         }
         if (scopes.Contains(ConnectConstants.ProfileReadScope))
             response["availableProfiles"] = user.Players.Select(ToProtocolProfile).ToArray();
-        if (scopes.Contains(ConnectConstants.ProfileSelectScope))
-        {
-            var selected = principal.GetClaim(ConnectConstants.SelectedProfileBindingClaim);
-            var player = user.Players.SingleOrDefault(entity => entity.MinecraftUuid.ToString("N") == selected)
-                ?? throw new ConnectException("The selected player is unavailable.");
-            response["selectedProfile"] = ToProtocolProfile(player);
-        }
+        if (selectedPlayer is not null)
+            response["selectedProfile"] = ToProtocolProfile(selectedPlayer);
         return response;
     }
+
+    internal async Task<(User User, Player Player, DateTimeOffset ExpiresAt)> GetBoundSessionAsync(
+        ClaimsPrincipal principal, Guid selectedProfile, CancellationToken cancellationToken)
+    {
+        if (!principal.HasScope(OpenIddictConstants.Scopes.OpenId)
+            || !principal.HasScope(ConnectConstants.ProfileSelectScope)
+            || principal.GetExpirationDate() is not { } expiresAt
+            || expiresAt <= DateTimeOffset.UtcNow
+            || principal.GetAuthorizationId() is not { } authorizationId)
+        {
+            throw new ConnectException("The token does not identify an active player session.");
+        }
+
+        var (user, player) = await ResolveUserInfoIdentityAsync(principal, cancellationToken);
+        if (player is null || player.MinecraftUuid != selectedProfile
+            || !await IsActiveAuthorizationAsync(dbContext, authorizationId, user.Id, cancellationToken))
+        {
+            throw new ConnectException("The selected player or authorization is unavailable.");
+        }
+
+        return (user, player, expiresAt);
+    }
+
+    private async Task<(User User, Player? SelectedPlayer)> ResolveUserInfoIdentityAsync(
+        ClaimsPrincipal principal, CancellationToken cancellationToken)
+    {
+        if (!Guid.TryParse(principal.GetClaim(OpenIddictConstants.Claims.Subject), out var userId))
+            throw new ConnectException("The token subject is invalid.");
+        var user = await dbContext.Users.AsNoTracking().Include(entity => entity.Players)
+            .SingleOrDefaultAsync(entity => entity.Id == userId && !entity.IsDisabled
+                && entity.EmailVerifiedAt != null, cancellationToken)
+            ?? throw new ConnectException("The account is unavailable.");
+        if (!principal.HasScope(ConnectConstants.ProfileSelectScope))
+            return (user, null);
+
+        var selected = principal.GetClaim(ConnectConstants.SelectedProfileBindingClaim);
+        var player = user.Players.SingleOrDefault(entity => entity.MinecraftUuid.ToString("N") == selected)
+            ?? throw new ConnectException("The selected player is unavailable.");
+        return (user, player);
+    }
+
+    /// <summary>Reads the database directly so transactional bulk revocation cannot be hidden by a cached OpenIddict authorization.</summary>
+    internal static Task<bool> IsActiveAuthorizationAsync(
+        AppDbContext dbContext, string authorizationId, Guid userId, CancellationToken cancellationToken)
+        => dbContext.Set<OpenIddictEntityFrameworkCoreAuthorization>().AsNoTracking().AnyAsync(
+            authorization => authorization.Id == authorizationId
+                && authorization.Subject == userId.ToString("D")
+                && authorization.Status == OpenIddictConstants.Statuses.Valid, cancellationToken);
 
     private async Task<object?> FindReusableAuthorizationAsync(
         string subject,

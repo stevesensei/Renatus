@@ -1,0 +1,6 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node union-oauth.mjs" },
+  "devDependencies": { "playwright": "1.65.0" }
+}

@@ -53,6 +53,30 @@ public sealed record RegistrationCodeResponse(
     [property: JsonPropertyName("expiresAt")] DateTimeOffset ExpiresAt,
     [property: JsonPropertyName("resendAfterSeconds")] int ResendAfterSeconds);
 
+public sealed record SendPasswordResetCodeRequest(
+    [property: JsonPropertyName("email")] string? Email);
+
+public sealed record PasswordResetCodeResponse(
+    [property: JsonPropertyName("expiresAt")] DateTimeOffset ExpiresAt,
+    [property: JsonPropertyName("resendAfterSeconds")] int ResendAfterSeconds);
+
+public sealed record ResetPasswordRequest(
+    [param: Required]
+    [property: JsonPropertyName("sessionKeyId")]
+    Guid SessionKeyId,
+
+    [param: Required, EmailAddress, MaxLength(256)]
+    [property: JsonPropertyName("email")]
+    string Email,
+
+    [param: Required]
+    [property: JsonPropertyName("verificationCode")]
+    string VerificationCode,
+
+    [param: Required]
+    [property: JsonPropertyName("encryptedPassword")]
+    string EncryptedPassword);
+
 public sealed record AuthResponse(
     [property: JsonPropertyName("accessToken")] string AccessToken,
     [property: JsonPropertyName("tokenType")] string TokenType,

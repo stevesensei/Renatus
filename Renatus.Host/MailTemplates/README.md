@@ -18,7 +18,7 @@ await mailService.SendAsync(
     cancellationToken);
 ```
 
-`EmailVerification` 映射到 `email-verification.html`，主题为 `{{SiteName}} 邮箱验证码`。HTML 使用 `{{VariableName}}` 占位符，支持周围空白；变量名为英文字母开头，可包含数字和下划线。替换只执行一次，HTML 正文中的值先做 HTML 编码，主题使用原文且禁止换行。
+`EmailVerification` 映射到 `email-verification.html`，主题为 `{{SiteName}} 邮箱验证码`；`PasswordReset` 映射到 `password-reset.html`，主题为 `{{SiteName}} 密码重置验证码`。HTML 使用 `{{VariableName}}` 占位符，支持周围空白；变量名为英文字母开头，可包含数字和下划线。替换只执行一次，HTML 正文中的值先做 HTML 编码，主题使用原文且禁止换行。
 
 模板及主题的全部变量都必须通过字典提供，包括站点名称和年份；缺少、null、空白值会在连接 SMTP 之前抛出 `MailException`，消息列出全部缺失变量。多余变量会被忽略。错误邮箱、未知邮件类型也抛出 `MailException`；配置和文件读取错误同样使用此异常。SMTP 连接、认证和发送错误保留 MailKit 原始异常，取消操作保留 `OperationCanceledException`，由调用方处理。
 
@@ -47,3 +47,9 @@ Redis 使用 `auth:registration:code:{SHA256(Normalize(email))}` 保存验证码
 接口使用 `HttpContext.Connection.RemoteIpAddress`，页面使用首次服务器渲染时的连接 IP；IPv4 与 IPv4-mapped IPv6 会归为同一地址。应用不会直接信任客户端提交的 `X-Forwarded-For`。若部署在反向代理后，应在服务器配置可信代理与 Forwarded Headers 中间件，使连接 IP 表示真实客户端地址。
 
 业务拒绝保持 HTTP 200，使用 `code: 10001`；发送过程中内部错误使用 `code: 10010`。验证码不会出现在 API 响应中，也不会写入业务日志。账户保存失败或取消发生在验证码消费之后时，需要重新申请验证码。
+
+## 忘记密码（邮箱重置密码）
+
+1. `POST /api/auth/password-reset-code`，请求为 `{"email":"recipient@example.com"}`。仅检查邮箱格式、邮箱冷却与 IP 配额，不受 `Auth:RegistrationEmailDomains` 限制。为防止枚举已注册邮箱，无论邮箱是否存在或被禁用，格式合法且未触及限流时均返回统一结构的 `GlobalResponse<PasswordResetCodeResponse>`（`expiresAt`、`resendAfterSeconds`）；仅对存在且未禁用的账户实际发送 `password-reset.html` 邮件并写入验证码。
+2. `POST /api/auth/reset-password`，请求包含 `sessionKeyId`、`email`、`verificationCode`（6 位数字）和经 RSA-OAEP-SHA256 加密的新密码 `encryptedPassword`（与登录/注册共用 `POST /api/auth/session-key`）。校验成功后立即消费验证码，在事务中更新密码、补齐未验证的 `EmailVerifiedAt` 并撤销全部 Yggdrasil 与 Connect 授权。
+3. Redis 使用独立前缀 `auth:password-reset:{ip|send|code}:*`，与注册验证码完全隔离，防止跨流程重放。配置节为 `Auth:PasswordReset`，默认 `CodeTtlMinutes = 10`、其余限流参数同注册验证。

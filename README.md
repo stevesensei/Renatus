@@ -233,7 +233,7 @@ JSON 中的多行内容要写成 `\n`，格式类似下面这样，省略号需�
   "RequestTimeoutSeconds": 5,
   "OAuth2Enabled": false,
   "OAuth2SigningPrivateKeyPem": "",
-  "OAuth2ConsentPath": "/union/oauth/consent",
+  "OAuth2ConsentPath": "/oauth/union/consent",
   "OAuth2InteractionTtlSeconds": 600
 }
 ```
@@ -241,6 +241,12 @@ JSON 中的多行内容要写成 `\n`，格式类似下面这样，省略号需�
 `ApiRoot` 填联盟中心的 API 根地址，`MemberCode`、`MemberKey` 填中心提供的真实值。不要把别人的站点地址和密钥拼在一起试。已经初始化过就通过管理端修改；环境变量 `Union__MemberKey` 也只参与配置记录的首次初始化。
 
 Union OAuth 是单独的功能开关，确认需要后再开。联盟下发的材质私钥会保存在 `union-state`，与本站 Yggdrasil 令牌私钥分开；关闭 Union 后会恢复本站自己的材质签名密钥。
+
+这里的 OAuth 是成员侧功能：本站用户可用 Renatus 账号登录支持 Union OAuth 的其他应用。它不提供“使用 MUA 账号登录 Renatus”，也不需要应用侧的 Client ID/Client Secret。开启管理端的“启用联盟网页登录”前，需完成联盟成员接入，配置成员密钥与正确的站点公开地址。
+
+联盟中心使用 `/api/union/member/oauth2` 获取本站签名公钥，通过 `/api/union/member/oauth2/grant` 发起授权。用户会跳转到 `/oauth/union/consent?interaction=...`，未登录时先登录本站，再返回授权页选择允许或拒绝。旧地址 `/union/oauth/consent` 保留兼容。授权完成后只跳回已配置的联盟中心；中心暂时不可用时可在请求有效期内重试，成功或拒绝后不可重复使用。切换联盟中心后需重新发起授权。
+
+签名私钥由本站自动生成并持久化，不能用联盟共享材质私钥替代。本次更新前已发起的短期授权请求需重新发起。协议回归测试见 `Renatus.Tests/README.md`。
 
 ### Yggdrasil Connect
 

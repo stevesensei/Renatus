@@ -25,6 +25,20 @@ public sealed record UnionDiagnoseResponse(
 public sealed record UnionEmailResponse(
     [property: JsonPropertyName("email")] string Email);
 
+public sealed record UnionVerifySessionRequest(
+    [property: JsonPropertyName("accessToken")] string? AccessToken,
+    [property: JsonPropertyName("selectedProfile")] string? SelectedProfile);
+
+public sealed record UnionVerifySessionResponse(
+    [property: JsonPropertyName("accountGuid")] Guid AccountGuid,
+    [property: JsonPropertyName("unionUid")] string UnionUid,
+    [property: JsonPropertyName("selectedProfile")] UnionVerifiedProfile SelectedProfile,
+    [property: JsonPropertyName("expiresAt")] DateTime ExpiresAt);
+
+public sealed record UnionVerifiedProfile(
+    [property: JsonPropertyName("id")] Guid Id,
+    [property: JsonPropertyName("name")] string Name);
+
 public sealed record UnionAdminStatusResponse(
     bool Enabled,
     long ServerListVersion,

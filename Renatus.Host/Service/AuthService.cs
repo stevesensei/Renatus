@@ -25,6 +25,7 @@ public sealed partial class AuthService(
     ICacheService cacheService,
     IMapper mapper,
     RegistrationVerificationService registrationVerificationService,
+    PasswordResetVerificationService passwordResetVerificationService,
     YggdrasilLifecycleService yggdrasilLifecycle,
     UnionService unionService)
 {
@@ -119,6 +120,49 @@ public sealed partial class AuthService(
         await dbContext.SaveChangesAsync(cancellationToken);
 
         return CreateAuthResponse(user);
+    }
+
+    /// <summary>Resets a user's password via verified email code and revokes all Yggdrasil and Connect sessions in one transaction.</summary>
+    public async Task ResetPasswordByEmailAsync(ResetPasswordRequest request, CancellationToken cancellationToken)
+    {
+        var email = PasswordResetVerificationService.EnsureEmailFormat(request.Email);
+        PasswordResetVerificationService.EnsureCodeFormat(request.VerificationCode);
+        var newPassword = await ConsumeEncryptedPasswordAsync(
+            request.SessionKeyId, request.EncryptedPassword, cancellationToken);
+        await passwordResetVerificationService.VerifyAndConsumeAsync(email, request.VerificationCode, cancellationToken);
+
+        var normalizedEmail = YggdrasilFormat.Normalize(email);
+        await using var dbContext = await dbContextFactory.CreateDbContextAsync(cancellationToken);
+        var user = await dbContext.Users
+            .Include(entity => entity.AuthenticationMethods)
+            .FirstOrDefaultAsync(entity => entity.NormalizedEmail == normalizedEmail, cancellationToken);
+        if (user is null || user.IsDisabled)
+        {
+            throw new AuthException(StatusCodes.Status400BadRequest,
+                "The password reset code is invalid or has expired. Please request a new code.");
+        }
+
+        var passwordMethod = user.AuthenticationMethods.FirstOrDefault(method => method.Type == AuthenticationMethodType.Password);
+        if (passwordMethod is null)
+        {
+            passwordMethod = new UserAuthenticationMethod
+            {
+                Id = Guid.NewGuid(),
+                UserId = user.Id,
+                Type = AuthenticationMethodType.Password
+            };
+            dbContext.UserAuthenticationMethods.Add(passwordMethod);
+        }
+
+        passwordMethod.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+        user.EmailVerifiedAt ??= DateTimeOffset.UtcNow;
+
+        await using (var transaction = await dbContext.Database.BeginTransactionAsync(cancellationToken))
+        {
+            await yggdrasilLifecycle.RevokeUserClientsAsync(dbContext, user.Id, cancellationToken);
+            await dbContext.SaveChangesAsync(cancellationToken);
+            await transaction.CommitAsync(cancellationToken);
+        }
     }
 
     public async Task<AuthUserDto> GetUserAsync(Guid userId, CancellationToken cancellationToken)

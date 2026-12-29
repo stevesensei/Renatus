@@ -32,7 +32,7 @@ public sealed class UnionOAuthService(
             rsa.ImportFromPem(privateKeyPem);
             return new UnionOAuthPublicKeyResponse(rsa.ExportSubjectPublicKeyInfoPem());
         }
-        catch (CryptographicException exception)
+        catch (Exception exception) when (exception is CryptographicException or ArgumentException)
         {
             throw new UnionException(StatusCodes.Status503ServiceUnavailable,
                 "Union OAuth signing key is invalid.", exception);
@@ -61,9 +61,10 @@ public sealed class UnionOAuthService(
         }
 
         ValidateConsentPath(options.OAuth2ConsentPath);
+        var centerRoot = centerClient.ValidateApiRoot(options).AbsoluteUri;
         var ttl = TimeSpan.FromSeconds(Math.Clamp(options.OAuth2InteractionTtlSeconds, 60, 1800));
         var interactionId = Guid.NewGuid();
-        var interaction = new UnionOAuthInteraction(DateTimeOffset.UtcNow.Add(ttl), continuation);
+        var interaction = new UnionOAuthInteraction(DateTimeOffset.UtcNow.Add(ttl), continuation, centerRoot);
         await _redis.StringSetAsync(InteractionKey(interactionId), JsonSerializer.Serialize(interaction, JsonOptions), ttl);
 
         var site = await configurationService.GetSiteOptionsAsync(cancellationToken);
@@ -81,18 +82,24 @@ public sealed class UnionOAuthService(
         return new UnionOAuthInteractionResponse(interactionId, interaction.ExpiresAt, interaction.Continuation);
     }
 
-    /// <summary>Atomically consumes consent and creates the exact PHP-compatible signed and center-encrypted continuation token on approval.</summary>
+    /// <summary>Prepares the PHP-compatible token before atomically consuming consent, so center failures can be retried.</summary>
     public async Task<UnionOAuthCompleteResponse> CompleteInteractionAsync(
         Guid userId,
         Guid interactionId,
         UnionOAuthCompleteRequest request,
         CancellationToken cancellationToken)
     {
-        var json = await _redis.StringGetDeleteAsync(InteractionKey(interactionId));
+        var json = await _redis.StringGetAsync(InteractionKey(interactionId));
         var interaction = DeserializeInteraction(json);
         var (options, privateKeyPem) = await GetOrCreateSigningKeyAsync(cancellationToken);
+        if (interaction.CenterApiRoot != centerClient.ValidateApiRoot(options).AbsoluteUri)
+        {
+            throw new UnionException(StatusCodes.Status400BadRequest,
+                "Union center has changed. Please restart authorization.");
+        }
         if (!request.Approve)
         {
+            await ConsumeInteractionAsync(interactionId, json);
             return new UnionOAuthCompleteResponse(BuildCenterContinuation(options,
                 interaction.Continuation, [new("error", "access_denied")]));
         }
@@ -124,7 +131,7 @@ public sealed class UnionOAuthService(
                 signature = signingKey.SignData(Encoding.UTF8.GetBytes($"{userInfo}.{mac}"),
                     HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
             }
-            catch (CryptographicException exception)
+            catch (Exception exception) when (exception is CryptographicException or ArgumentException)
             {
                 throw new UnionException(StatusCodes.Status503ServiceUnavailable,
                     "Union OAuth signing key is invalid.", exception);
@@ -135,6 +142,7 @@ public sealed class UnionOAuthService(
             userInfo, mac, Convert.ToBase64String(signature)), JsonOptions);
         var backendKey = await centerClient.GetOAuthBackendKeyAsync(options, cancellationToken);
         var encrypted = EncryptInPkcs1Chunks(tokenJson, backendKey.PublicKey);
+        await ConsumeInteractionAsync(interactionId, json);
         return new UnionOAuthCompleteResponse(BuildCenterContinuation(options,
             interaction.Continuation, [new("userInfoToken", encrypted)]));
     }
@@ -176,6 +184,19 @@ public sealed class UnionOAuthService(
         }
     }
 
+    private async Task ConsumeInteractionAsync(Guid interactionId, RedisValue expected)
+    {
+        DeserializeInteraction(expected);
+        // Compare-and-delete is atomic on Redis 5+ and permits only one concurrent decision to succeed.
+        var consumed = (long)await _redis.ScriptEvaluateAsync(
+            "if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) else return 0 end",
+            [InteractionKey(interactionId)], [expected]);
+        if (consumed != 1)
+        {
+            throw new UnionException(StatusCodes.Status400BadRequest, "Union OAuth interaction is expired or already used.");
+        }
+    }
+
     private static UnionOAuthInteraction DeserializeInteraction(RedisValue json)
     {
         if (!json.HasValue)
@@ -214,6 +235,8 @@ public sealed class UnionOAuthService(
         try
         {
             rsa.ImportFromPem(publicKeyPem);
+            if (rsa.KeySize is < 2048 or > 8192)
+                throw new CryptographicException("Unsupported RSA key size.");
             var source = Encoding.UTF8.GetBytes(plaintext);
             var chunkSize = rsa.KeySize / 8 - 11;
             using var encrypted = new MemoryStream();
@@ -224,7 +247,7 @@ public sealed class UnionOAuthService(
             }
             return Convert.ToBase64String(encrypted.ToArray());
         }
-        catch (CryptographicException exception)
+        catch (Exception exception) when (exception is CryptographicException or ArgumentException)
         {
             throw new UnionException(StatusCodes.Status502BadGateway,
                 "Union center returned an invalid OAuth public key.", exception);
@@ -242,7 +265,8 @@ public sealed class UnionOAuthService(
     private static void ValidateConsentPath(string path)
     {
         if (string.IsNullOrWhiteSpace(path) || path.Length > 256 || !path.StartsWith('/')
-            || path.StartsWith("//", StringComparison.Ordinal) || path.Contains('?') || path.Contains('#'))
+            || path.StartsWith("//", StringComparison.Ordinal) || path.Contains('?') || path.Contains('#')
+            || path.Contains('\\') || path.Any(char.IsControl))
         {
             throw new UnionException(StatusCodes.Status400BadRequest, "Union OAuth consent path is invalid.");
         }

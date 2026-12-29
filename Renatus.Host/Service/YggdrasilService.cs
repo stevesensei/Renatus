@@ -336,6 +336,17 @@ public sealed partial class YggdrasilService(
 
     #region Session
 
+    internal async Task<(User User, Player Player, DateTimeOffset ExpiresAt)> GetBoundSessionAsync(
+        string accessToken, Guid selectedProfile, CancellationToken cancellationToken)
+    {
+        var validated = await ValidateAccessTokenAsync(accessToken, null, true, false, cancellationToken);
+        var player = validated.Client.Player;
+        if (player is null || player.MinecraftUuid != selectedProfile)
+            throw YggdrasilException.InvalidToken();
+
+        return (validated.Client.User, player, DateTimeOffset.FromUnixTimeMilliseconds(validated.ExpiresAtMilliseconds));
+    }
+
     /// <summary>Validates a usable local Yggdrasil token bound to the Minecraft UUID and caches internal identity, version and expiry for later database revalidation.</summary>
     public async Task JoinAsync(JoinRequest request, CancellationToken cancellationToken)
     {
@@ -650,7 +661,8 @@ public sealed partial class YggdrasilService(
         var payload = new Dictionary<string, object>
         {
             ["iss"] = options.ImplementationName,
-            ["sub"] = client.Id.ToString("D"),
+            ["sub"] = client.UserId.ToString("D"),
+            ["sid"] = client.Id.ToString("D"),
             ["version"] = client.Version,
             ["iat"] = now.ToUnixTimeSeconds(),
             ["iat_ms"] = issuedAtMilliseconds,
@@ -767,10 +779,18 @@ public sealed partial class YggdrasilService(
 
             using var payload = JsonDocument.Parse(YggdrasilFormat.Base64UrlDecode(parts[1]));
             if (!payload.RootElement.TryGetProperty("sub", out var subjectElement)
-                || !Guid.TryParse(subjectElement.GetString(), out var clientId)
+                || !Guid.TryParse(subjectElement.GetString(), out var subjectId)
                 || !payload.RootElement.TryGetProperty("version", out var versionElement)
                 || !payload.RootElement.TryGetProperty("iat", out var issuedAtElement)
                 || !payload.RootElement.TryGetProperty("exp", out var expiresElement))
+            {
+                throw YggdrasilException.InvalidToken();
+            }
+
+            // Older tokens stored the session ID in sub and did not carry sid.
+            var clientId = subjectId;
+            var hasSessionId = payload.RootElement.TryGetProperty("sid", out var sessionIdElement);
+            if (hasSessionId && !Guid.TryParse(sessionIdElement.GetString(), out clientId))
             {
                 throw YggdrasilException.InvalidToken();
             }
@@ -799,6 +819,7 @@ public sealed partial class YggdrasilService(
                 .FirstOrDefaultAsync(entity => entity.Id == clientId, cancellationToken);
 
             if (client is null
+                || (hasSessionId && client.UserId != subjectId)
                 || client.User.IsDisabled
                 || (unionOptions.Enabled && client.User.EmailVerifiedAt is null)
                 || client.Version != versionElement.GetInt32()

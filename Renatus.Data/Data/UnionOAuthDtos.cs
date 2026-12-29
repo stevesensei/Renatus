@@ -15,7 +15,8 @@ public sealed record UnionOAuthCompleteResponse(string RedirectUri);
 
 public sealed record UnionOAuthInteraction(
     DateTimeOffset ExpiresAt,
-    Dictionary<string, string> Continuation);
+    Dictionary<string, string> Continuation,
+    string? CenterApiRoot = null);
 
 public sealed record UnionOAuthUserInfo(
     [property: JsonPropertyName("uid")] long Uid,

@@ -3,7 +3,6 @@ using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using OpenIddict.Abstractions;
-using OpenIddict.EntityFrameworkCore.Models;
 using Renatus.Host.Data;
 using Renatus.Host.Entity;
 using Renatus.Host.Utils;
@@ -68,7 +67,8 @@ public sealed class ConnectSessionService(
             logger.LogInformation("Connect hasJoined 拒绝：登录记录为空或服务器标识不符，追踪ID={TraceId}", Activity.Current?.Id);
             return null;
         }
-        if (!await IsActiveAuthorizationAsync(entry.AuthorizationId, entry.UserId, cancellationToken))
+        if (!await ConnectProtocolService.IsActiveAuthorizationAsync(
+                dbContext, entry.AuthorizationId, entry.UserId, cancellationToken))
         {
             logger.LogInformation("Connect hasJoined 拒绝：授权不存在、已撤销或不属于当前账户，UUID={ProfileId}，追踪ID={TraceId}",
                 entry.MinecraftUuid, Activity.Current?.Id);
@@ -174,7 +174,8 @@ public sealed class ConnectSessionService(
             || YggdrasilFormat.ParseUnsignedUuid(selectedProfile) != tokenProfile)
             throw YggdrasilException.InvalidToken();
         var authorizationId = principal.GetAuthorizationId();
-        if (authorizationId is null || !await IsActiveAuthorizationAsync(authorizationId, userId, cancellationToken))
+        if (authorizationId is null || !await ConnectProtocolService.IsActiveAuthorizationAsync(
+                dbContext, authorizationId, userId, cancellationToken))
             throw YggdrasilException.InvalidToken();
         var user = await dbContext.Users.AsNoTracking().Include(entity => entity.Players)
             .SingleOrDefaultAsync(entity => entity.Id == userId && !entity.IsDisabled
@@ -186,13 +187,6 @@ public sealed class ConnectSessionService(
         if (!long.TryParse(issued, out var issuedAtSeconds)) throw YggdrasilException.InvalidToken();
         return (user, player, checked(issuedAtSeconds * 1000));
     }
-
-    /// <summary>Reads the database directly so transactional bulk revocation cannot be hidden by a previously cached OpenIddict authorization entity.</summary>
-    private Task<bool> IsActiveAuthorizationAsync(string authorizationId, Guid userId, CancellationToken cancellationToken)
-        => dbContext.Set<OpenIddictEntityFrameworkCoreAuthorization>().AsNoTracking().AnyAsync(
-            authorization => authorization.Id == authorizationId
-                && authorization.Subject == userId.ToString("D")
-                && authorization.Status == OpenIddictConstants.Statuses.Valid, cancellationToken);
 
     private static TextureType ParseTextureType(string type) => type switch
     {

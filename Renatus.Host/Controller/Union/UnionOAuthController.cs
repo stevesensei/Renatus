@@ -9,6 +9,7 @@ using Renatus.Host.Utils;
 namespace Renatus.Host.Controller.Union;
 
 [ApiController]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class UnionOAuthController(UnionOAuthService oauthService) : ControllerBase
 {
     /// <summary>Public discovery returns the Union web OAuth signature public key and never private material.</summary>

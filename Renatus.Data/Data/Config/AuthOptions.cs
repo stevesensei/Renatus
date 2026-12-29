@@ -10,4 +10,5 @@ public sealed class AuthOptions
     public int TimestampSkewSeconds { get; set; } = 120;
     public RegistrationEmailDomainOptions RegistrationEmailDomains { get; set; } = new();
     public RegistrationVerificationOptions RegistrationVerification { get; set; } = new();
+    public PasswordResetVerificationOptions PasswordReset { get; set; } = new();
 }

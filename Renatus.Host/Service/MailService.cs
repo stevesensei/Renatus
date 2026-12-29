@@ -11,7 +11,16 @@ using Renatus.Host.Utils;
 
 namespace Renatus.Host.Service;
 
-public sealed class MailService(IOptions<SmtpOptions> options, IHostEnvironment environment)
+public interface IMailService
+{
+    Task SendAsync(
+        string recipientEmail,
+        MailType mailType,
+        IReadOnlyDictionary<string, string> variables,
+        CancellationToken cancellationToken = default);
+}
+
+public sealed class MailService(IOptions<SmtpOptions> options, IHostEnvironment environment) : IMailService
 {
     private static readonly Regex Placeholder = new(
         @"\{\{\s*(?<name>[A-Za-z][A-Za-z0-9_]*)\s*\}\}",
@@ -36,6 +45,7 @@ public sealed class MailService(IOptions<SmtpOptions> options, IHostEnvironment 
         var (fileName, subjectTemplate) = mailType switch
         {
             MailType.EmailVerification => ("email-verification.html", "{{SiteName}} 邮箱验证码"),
+            MailType.PasswordReset => ("password-reset.html", "{{SiteName}} 密码重置验证码"),
             _ => throw new MailException(400, $"不支持的邮件类型：{mailType}。"),
         };
 

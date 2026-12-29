@@ -105,7 +105,7 @@
     // 联盟 OAuth 签名 RSA 私钥，留空自动生成并持久化，不是网页 Auth.JwtSigningKey。
     "OAuth2SigningPrivateKeyPem": "",
     // 本站授权确认页路径，以单个 / 开头，不含查询串和 #，不要填外站 URL。
-    "OAuth2ConsentPath": "/union/oauth/consent",
+    "OAuth2ConsentPath": "/oauth/union/consent",
     // 授权交互记录的有效期，秒。
     "OAuth2InteractionTtlSeconds": 600
   },
@@ -157,6 +157,19 @@
       // 同 IP 发送尝试的计数窗口，秒。
       "IpWindowSeconds": 3600,
       // 窗口内同 IP 最大发送尝试数，SMTP 发送失败也计数。
+      "IpMaxRequests": 10,
+      // 单个验证码最多错误校验次数，成功校验后立即消费。
+      "MaxVerificationAttempts": 5
+    },
+    // 忘记密码邮箱验证码配置，所有值必须为正数；不受下方 RegistrationEmailDomains 限制。
+    "PasswordReset": {
+      // 验证码有效期，分钟。
+      "CodeTtlMinutes": 10,
+      // 同邮箱请求后的重发间隔，秒。
+      "EmailCooldownSeconds": 60,
+      // 同 IP 发送尝试的计数窗口，秒。
+      "IpWindowSeconds": 3600,
+      // 窗口内同 IP 最大发送尝试数。
       "IpMaxRequests": 10,
       // 单个验证码最多错误校验次数，成功校验后立即消费。
       "MaxVerificationAttempts": 5

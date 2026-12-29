@@ -1,5 +1,11 @@
+using System.Globalization;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
+using OpenIddict.Abstractions;
+using OpenIddict.Validation;
 using Renatus.Host.Data;
+using Renatus.Host.Service;
+using Renatus.Host.Service.Connect;
 using Renatus.Host.Service.Union;
 using Renatus.Host.Utils;
 
@@ -7,7 +13,10 @@ namespace Renatus.Host.Controller.Union;
 
 [ApiController]
 [Route("api/union/member")]
-public sealed class UnionMemberController(UnionService unionService) : ControllerBase
+public sealed class UnionMemberController(
+    UnionService unionService,
+    ConnectProtocolService connectProtocolService,
+    YggdrasilService yggdrasilService) : ControllerBase
 {
     /// <summary>Returns public PHP-compatible member metadata; no member key, email, or private material is exposed.</summary>
     [HttpGet]
@@ -84,6 +93,39 @@ public sealed class UnionMemberController(UnionService unionService) : Controlle
         }
     }
 
+    [HttpPost("session/verify")]
+    //[ServiceFilter<UnionSignatureFilter>]
+    [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
+    public async Task<ActionResult<UnionVerifySessionResponse>> VerifySession(
+        UnionVerifySessionRequest request, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.AccessToken)
+            || (!Guid.TryParseExact(request.SelectedProfile, "D", out var profileId)
+                && !Guid.TryParseExact(request.SelectedProfile, "N", out profileId))
+            || profileId == Guid.Empty)
+        {
+            return BadRequest(new { error = "An accessToken and a valid selectedProfile UUID are required." });
+        }
+
+        try
+        {
+            var principal = await TryValidateConnectTokenAsync(request.AccessToken, cancellationToken);
+            var (user, player, expiresAt) = principal is null
+                ? await yggdrasilService.GetBoundSessionAsync(request.AccessToken, profileId, cancellationToken)
+                : await connectProtocolService.GetBoundSessionAsync(principal, profileId, cancellationToken);
+
+            return Ok(new UnionVerifySessionResponse(
+                user.Id,
+                user.UnionUserId.ToString(CultureInfo.InvariantCulture),
+                new UnionVerifiedProfile(player.MinecraftUuid, player.Name),
+                expiresAt.UtcDateTime));
+        }
+        catch (Exception exception) when (exception is ConnectException or YggdrasilException)
+        {
+            return Unauthorized(new { error = "Invalid access token." });
+        }
+    }
+
     /// <summary>Signed diagnostic echoes the supplied JSON nonce and current fractional Unix seconds, matching PHP.</summary>
     [HttpPost("diagnose")]
     [ServiceFilter<UnionSignatureFilter>]
@@ -92,6 +134,21 @@ public sealed class UnionMemberController(UnionService unionService) : Controlle
         return Ok(new UnionDiagnoseResponse(
             request.Nonce,
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() / 1000d));
+    }
+
+    private async Task<ClaimsPrincipal?> TryValidateConnectTokenAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        var validator = HttpContext.RequestServices.GetService<OpenIddictValidationService>();
+        if (validator is null) return null;
+
+        try
+        {
+            return await validator.ValidateAccessTokenAsync(accessToken, cancellationToken);
+        }
+        catch (OpenIddictExceptions.ProtocolException exception) when (exception.Error == OpenIddictConstants.Errors.InvalidToken)
+        {
+            return null;
+        }
     }
 
     /// <summary>Maps business failures to safe Union protocol HTTP errors instead of frontend response envelopes.</summary>

@@ -13,13 +13,12 @@ using StackExchange.Redis;
 namespace Renatus.Host.Service;
 
 public sealed class RegistrationVerificationService(
-    IConnectionMultiplexer connectionMultiplexer,
+    IVerificationCodeStore codeStore,
     IOptions<AuthOptions> options,
     AppConfigurationService configurationService,
-    MailService mailService,
+    IMailService mailService,
     ILogger<RegistrationVerificationService> logger)
 {
-    private readonly IDatabase _database = connectionMultiplexer.GetDatabase();
 
     public string EnsureEmailAllowed(string? email)
     {
@@ -79,9 +78,14 @@ public sealed class RegistrationVerificationService(
         var codeKey = $"auth:registration:code:{emailHash}";
         var lease = Guid.NewGuid().ToString("N");
         // Reserve the email while SMTP is in progress; MailKit's default timeout is 120 seconds.
-        var acquired = await EvaluateAsync(RegistrationVerificationScripts.AcquireSend,
-            [ipKey, sendKey],
-            [settings.IpMaxRequests, settings.IpWindowSeconds, Math.Max(180, settings.EmailCooldownSeconds), lease]);
+        var acquired = await ExecuteStoreAsync(() => codeStore.AcquireSendAsync(
+            ipKey,
+            sendKey,
+            settings.IpMaxRequests,
+            settings.IpWindowSeconds,
+            Math.Max(180, settings.EmailCooldownSeconds),
+            lease,
+            cancellationToken));
         if (acquired != 1)
         {
             throw new AuthException(StatusCodes.Status429TooManyRequests, acquired == -1
@@ -102,10 +106,15 @@ public sealed class RegistrationVerificationService(
             }, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             var expiresAt = DateTimeOffset.UtcNow.AddMinutes(settings.CodeTtlMinutes);
-            var completed = await EvaluateAsync(RegistrationVerificationScripts.CompleteSend,
-                [sendKey, codeKey],
-                [lease, CodeHash(recipient, code), settings.MaxVerificationAttempts,
-                    checked(settings.CodeTtlMinutes * 60), settings.EmailCooldownSeconds]);
+            var completed = await ExecuteStoreAsync(() => codeStore.CompleteSendAsync(
+                sendKey,
+                codeKey,
+                lease,
+                CodeHash(recipient, code),
+                settings.MaxVerificationAttempts,
+                checked(settings.CodeTtlMinutes * 60),
+                settings.EmailCooldownSeconds,
+                cancellationToken));
             if (completed != 1)
             {
                 throw new InvalidOperationException("The verification email send reservation has expired.");
@@ -117,14 +126,14 @@ public sealed class RegistrationVerificationService(
         {
             try
             {
-                await _database.ScriptEvaluateAsync(RegistrationVerificationScripts.ReleaseSend, [sendKey], [lease]);
+                await codeStore.ReleaseSendAsync(sendKey, lease, CancellationToken.None);
             }
             catch (RedisException)
             {
                 logger.LogWarning("Unable to release a registration email reservation; it will expire automatically.");
             }
 
-            if (exception is OperationCanceledException) throw;
+            if (exception is OperationCanceledException or AuthException) throw;
             logger.LogError(exception, "Unable to send a registration verification email.");
             throw new AuthException(StatusCodes.Status503ServiceUnavailable,
                 "Unable to send the verification email. Please try again later.");
@@ -144,8 +153,8 @@ public sealed class RegistrationVerificationService(
         EnsureCodeFormat(code);
         cancellationToken.ThrowIfCancellationRequested();
         var key = $"auth:registration:code:{Hash(YggdrasilFormat.Normalize(email))}";
-        var result = await EvaluateAsync(RegistrationVerificationScripts.ConsumeCode,
-            [key], [CodeHash(email, code!)]);
+        var result = await ExecuteStoreAsync(() =>
+            codeStore.ConsumeCodeAsync(key, CodeHash(email, code!), cancellationToken));
         if (result != 1)
         {
             throw new AuthException(StatusCodes.Status400BadRequest, result == -1
@@ -156,11 +165,11 @@ public sealed class RegistrationVerificationService(
 
     private static string CodeHash(string email, string code) => Hash($"{YggdrasilFormat.Normalize(email)}:{code}");
 
-    private async Task<long> EvaluateAsync(string script, RedisKey[] keys, RedisValue[] values)
+    private async Task<long> ExecuteStoreAsync(Func<Task<long>> action)
     {
         try
         {
-            return (long)await _database.ScriptEvaluateAsync(script, keys, values);
+            return await action();
         }
         catch (RedisException exception)
         {

@@ -92,6 +92,7 @@ if (startupConnectOptions.Enabled)
 builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
     ConnectionMultiplexer.Connect(builder.Configuration.GetConnectionString("Redis") ?? "localhost:6379"));
 builder.Services.AddSingleton<ICacheService, RedisCacheService>();
+builder.Services.AddSingleton<IVerificationCodeStore, RedisVerificationCodeStore>();
 builder.Services.AddSingleton<AppConfigurationService>();
 builder.Services.AddSingleton<YggdrasilSigningKey>();
 builder.Services.AddScoped<YggdrasilService>();
@@ -107,7 +108,9 @@ builder.Services.AddScoped<TextureService>();
 builder.Services.AddScoped<TextureLibraryService>();
 builder.Services.AddScoped<SiteService>();
 builder.Services.AddScoped<MailService>();
+builder.Services.AddScoped<IMailService>(provider => provider.GetRequiredService<MailService>());
 builder.Services.AddScoped<RegistrationVerificationService>();
+builder.Services.AddScoped<PasswordResetVerificationService>();
 builder.Services.AddUnionMemberServices();
 builder.Services.AddAutoMapper(_ => { }, typeof(Program).Assembly);
 builder.Services.AddControllers().AddJsonOptions(options =>

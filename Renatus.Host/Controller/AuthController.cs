@@ -11,7 +11,8 @@ namespace Renatus.Host.Controller;
 [Route("/api/auth")]
 public sealed class AuthController(
     AuthService authService,
-    RegistrationVerificationService registrationVerificationService) : ControllerBase
+    RegistrationVerificationService registrationVerificationService,
+    PasswordResetVerificationService passwordResetVerificationService) : ControllerBase
 {
     [HttpPost("register-code")]
     public async Task<GlobalResponse<RegistrationCodeResponse>> SendRegistrationCode(
@@ -29,6 +30,43 @@ public sealed class AuthController(
             return exception.StatusCode >= 500
                 ? GlobalResponse<RegistrationCodeResponse>.Error(message: exception.Message)
                 : GlobalResponse<RegistrationCodeResponse>.ResultError(message: exception.Message);
+        }
+    }
+
+    [HttpPost("password-reset-code")]
+    public async Task<GlobalResponse<PasswordResetCodeResponse>> SendPasswordResetCode(
+        SendPasswordResetCodeRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            var response = await passwordResetVerificationService.SendAsync(
+                request.Email, HttpContext.Connection.RemoteIpAddress, cancellationToken);
+            return GlobalResponse<PasswordResetCodeResponse>.Success(response);
+        }
+        catch (AuthException exception)
+        {
+            return exception.StatusCode >= 500
+                ? GlobalResponse<PasswordResetCodeResponse>.Error(message: exception.Message)
+                : GlobalResponse<PasswordResetCodeResponse>.ResultError(message: exception.Message);
+        }
+    }
+
+    [HttpPost("reset-password")]
+    public async Task<GlobalResponse<object>> ResetPassword(
+        ResetPasswordRequest request,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await authService.ResetPasswordByEmailAsync(request, cancellationToken);
+            return GlobalResponse<object>.Success();
+        }
+        catch (AuthException exception)
+        {
+            return exception.StatusCode >= 500
+                ? GlobalResponse<object>.Error(message: exception.Message)
+                : GlobalResponse<object>.ResultError(message: exception.Message);
         }
     }
 
